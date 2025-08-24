@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>AI Comparative Insights Extension</title>
+  <!-- Tableau Extensions API -->
+  <script src="https://connectors.tableau.com/libs/extensions-1.latest.js"></script>
+  <!-- Latest Plotly -->
+  <script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script>
+  <!-- Favicon -->
+  <link rel="icon" type="image/png" href="icon.png" />
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    #container { display: flex; flex-direction: column; gap: 20px; }
+    #queryBox { display: flex; gap: 10px; }
+    #userQuery { flex: 1; padding: 8px; font-size: 16px; }
+    #askButton { padding: 8px 16px; font-size: 16px; cursor: pointer; }
+    #aiResponse { background: #f4f4f4; padding: 10px; border-radius: 8px; min-height: 80px; white-space: pre-wrap; }
+    #chart { width: 100%; height: 400px; }
+  </style>
+</head>
+<body>
+  <h2>AI Comparative Insights</h2>
+  <div id="container">
+    <div id="queryBox">
+      <input type="text" id="userQuery" placeholder="Ask a question about selected data..." />
+      <button id="askButton">Ask AI</button>
+    </div>
+    <div id="aiResponse">Waiting for selection and query...</div>
+    <div id="chart"></div>
+  </div>
+
+<script>
+const GEMINI_API_KEY = "AIzaSyBgYjKbVBw4ikUlQlCiELXtq80iBMOkUxk"; // Replace with your key
+
+// Initialize Tableau Extension
+tableau.extensions.initializeAsync().then(() => {
+    console.log("Tableau Extension initialized");
+
+    const dashboard = tableau.extensions.dashboardContent.dashboard;
+    const worksheet = dashboard.worksheets[0]; // You can loop through multiple worksheets if needed
+
+    // Listen to selection changes
+    worksheet.addEventListener(tableau.TableauEventType.MarkSelectionChanged, updateSelectedData);
+
+    // Trigger AI query when button is clicked
+    document.getElementById("askButton").addEventListener("click", async () => {
+        const query = document.getElementById("userQuery").value.trim();
+        if (!query) return alert("Please enter a question.");
+
+        const { selectedRows, columnNames } = await getSelectedData(worksheet);
+        if (selectedRows.length === 0) return alert("Please select data points in Tableau.");
+
+        const prompt = generatePrompt(selectedRows, columnNames, query);
+        const aiAnswer = await fetchGemini(prompt);
+        document.getElementById("aiResponse").innerText = aiAnswer;
+
+        renderChart(selectedRows, columnNames);
+    });
+
+});
+
+// Get selected data from worksheet
+async function getSelectedData(worksheet) {
+    const marks = await worksheet.getSelectedMarksAsync();
+    const selectedRows = marks.data.map(row => row.map(cell => cell.value));
+    const columnNames = marks.columns.map(c => c.fieldName);
+    return { selectedRows, columnNames };
+}
+
+// Update when selection changes (optional auto-insight)
+async function updateSelectedData() {
+    const worksheet = tableau.extensions.dashboardContent.dashboard.worksheets[0];
+    const { selectedRows, columnNames } = await getSelectedData(worksheet);
+
+    if (selectedRows.length === 0) {
+        document.getElementById("aiResponse").innerText = "Waiting for selection...";
+        Plotly.purge('chart');
+    } else {
+        document.getElementById("aiResponse").innerText = `${selectedRows.length} rows selected. Enter a question and click Ask AI.`;
+    }
+}
+
+// Generate AI prompt
+function generatePrompt(selectedRows, columnNames, query) {
+    const dataString = selectedRows.map(row => 
+        row.map((v, i) => `${columnNames[i]}: ${v}`).join(", ")
+    ).join("\n");
+
+    return `
+Selected data points:
+${dataString}
+
+User Question: ${query}
+
+Provide concise AI insights.
+`;
+}
+
+// Call Google Gemini API
+async function fetchGemini(prompt) {
+    try {
+        const response = await fetch("https://api.generativeai.googleapis.com/v1beta2/models/gemini-2.5-chat:generateMessage", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Authorization": `Bearer ${GEMINI_API_KEY}`
+            },
+            body: JSON.stringify({
+                prompt: prompt,
+                temperature: 0.7,
+                maxOutputTokens: 500
+            })
+        });
+        const data = await response.json();
+        return data.candidates[0].content[0].text;
+    } catch (err) {
+        console.error(err);
+        return "Error fetching AI response.";
+    }
+}
+
+// Render Plotly chart for numeric columns
+function renderChart(selectedRows, columnNames) {
+    const numericColumns = columnNames.filter((_, idx) =>
+        selectedRows.every(row => typeof row[idx] === "number")
+    );
+
+    if (numericColumns.length === 0) {
+        Plotly.purge('chart');
+        return;
+    }
+
+    const traces = numericColumns.map(col => ({
+        x: selectedRows.map((_, rIdx) => `Point ${rIdx+1}`),
+        y: selectedRows.map(row => row[columnNames.indexOf(col)]),
+        type: 'bar',
+        name: col
+    }));
+
+    Plotly.newPlot('chart', traces, {barmode:'group'});
+}
+</script>
+</body>
+</html>
